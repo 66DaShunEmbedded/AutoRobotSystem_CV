@@ -26,8 +26,9 @@ uv --version
 ### 2. 克隆仓库并同步环境
 
 ```bash
-git clone <repo-url>
-cd AutoRobotSystem
+git clone https://github.com/66DaShunEmbedded/AutoRobotSystem_CV/
+cd AutoRobotSystem_CV
+git switch dev
 uv sync
 ```
 
