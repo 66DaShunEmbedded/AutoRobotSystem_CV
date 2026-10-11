@@ -1,3 +1,4 @@
 .vscode/
 .venv/
+
 src/cv/__pycache__/
