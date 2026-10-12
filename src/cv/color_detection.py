@@ -19,8 +19,8 @@ class DetectedPanel:
 
 
 _COLOR_RANGES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
-    "red": ((80, 170, 150), (220, 255, 255)),
-    "green": ((80, 0, 163), (255, 120, 255)),
+    "red": ((80, 170, 133), (220, 255, 255)),
+    "green": ((80, 0, 125), (255, 100, 255)),
     "blue": ((30, 150, 0), (180, 255, 110)),
 }
 
@@ -54,7 +54,7 @@ def detect_colored_square_panels(
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:
             area = cv2.contourArea(contour)
-            if area < min_area:
+            if area < min_area and not is_square(cv2.boundingRect(contour)):
                 continue
 
             x, y, width, height = cv2.boundingRect(contour)
@@ -68,10 +68,15 @@ def detect_colored_square_panels(
                 )
             )
 
+    if (len(candidates) < 4):
+        return []
     selected = sorted(
         candidates,
         key=lambda panel: panel.center[0],
     )
+
+    final_selection = sorted(sorted(selected, key=lambda panel: abs(panel.center[1] - selected[1].center[1]))[:4], key=lambda panel: panel.center[0])
+
     return [
         DetectedPanel(
             index=index,
@@ -80,5 +85,18 @@ def detect_colored_square_panels(
             center=panel.center,
             area=panel.area,
         )
-        for index, panel in enumerate(selected, start=1)
+        for index, panel in enumerate(final_selection, start=1)
     ]
+
+def is_square(bounding_box: tuple[int, int, int, int], tolerance: float = 0.2) -> bool:
+    """Check if a bounding box is approximately square.
+
+    Args:
+        bounding_box: Tuple of (x, y, width, height).
+        tolerance: Allowed relative difference between width and height.
+
+    Returns:
+        True if the bounding box is approximately square, False otherwise.
+    """
+    _, _, width, height = bounding_box
+    return abs(width - height) / max(width, height) <= tolerance
