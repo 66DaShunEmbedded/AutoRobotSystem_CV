@@ -1,94 +1,68 @@
-# AutoRobotSystem
-Auto Robot System Repository
+# AutoRobotSystem_CV
 
-## 快速开始:uv 开发工作流
+HKUST RoboMaster Internal 的 Python 视觉项目，支持独立的颜色识别和角度板检测。
 
-本项目使用 [uv](https://docs.astral.sh/uv/) 管理 Python 版本、虚拟环境与依赖。
+**当前角度功能为开发原型，尚未通过比赛验收。** 已实测电脑相机预览、单板候选检测和姿态候选输出；仍存在检测闪烁、正对偏差与平面双解问题。真实比赛相机、实际板子、30 FPS 和连续五秒稳定识别尚待验证。
 
-### 1. 安装 uv
+## 从这里开始
 
-```powershell
-# Windows
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
+- 到场操作、相机标定、零参考和交接记录：[相机实测操作指南](docs/相机实测操作指南.md)。
+- 文件职责、调用接口、配置和调试：[开发说明](docs/开发说明.md)。
 
-```bash
-# Linux / macOS
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
+## 安装与启动
 
-验证安装:
+需要 uv，安装方法见 [uv 官方文档](https://docs.astral.sh/uv/getting-started/installation/)。项目要求 Python 3.12 以上；uv 会按项目配置准备环境。
+
+在包含本指南的角度功能分支/提交中，进入仓库根目录运行：
 
 ```bash
-uv --version
+uv sync --locked
+uv run python -m cv --mode angle --single-panel --camera 0 --capture-dir captures
 ```
 
-### 2. 克隆仓库并同步环境
+如果画面来自错误相机，退出后尝试设备编号 1、2。窗口按 q/Esc 退出，按 s 保存原图及同名 JSON。未标定时显示 uncalibrated，属于预期。
+
+macOS 本机已经有虚拟环境时，也可以直接运行：
 
 ```bash
-git clone https://github.com/66DaShunEmbedded/AutoRobotSystem_CV/
-cd AutoRobotSystem_CV
-git switch dev
-uv sync
+.venv/bin/python -m cv --mode angle --single-panel --camera 0 --capture-dir captures
 ```
 
-`uv sync` 会自动:
-- 下载并使用 `pyproject.toml` / `.python-version` 指定的 Python 版本
-- 创建 `.venv` 虚拟环境
-- 按 `uv.lock` 安装精确版本的依赖
-
-### 3. 运行代码
-
-无需手动激活虚拟环境:
+## 常用入口
 
 ```bash
-uv run python main.py      # 运行脚本
-uv run pytest              # 运行测试
+# 原颜色程序，独立运行
+uv run python -m cv --mode color --camera 0
+
+# 已有实际相机配置的单板测试
+uv run python -m cv --single-panel --camera 0 --config angle-config.json --capture-dir captures
+
+# 四位置模式：首次需四个候选或预设位置
+uv run python -m cv --mode angle --camera 0 --config angle-config.json
+
+# 单张图片处理，输出 JSON 和标注图，不打开相机
+uv run python -m cv --single-panel --image frame.png --output annotated.png
+
+# 保存灰度、二值化、轮廓等中间图，不打开相机
+uv run python -m cv.debug_angle frame.png --output-dir debug-output
+
+# 自动检查，不需要接相机
+uv run python -m unittest discover -s tests -v
 ```
 
-也可手动激活环境:
+默认任务是角度识别；颜色任务显式使用 --mode color。两者不同时检测。
+旧的 `python main.py` 和 `python -m cv.angle_detection` 不再作为运行入口。
 
-```powershell
-.venv\Scripts\activate     # Windows
-```
+## 当前结果应怎样理解
 
-```bash
-source .venv/bin/activate  # Linux / macOS
-```
+- 检测流程：灰度/二值化 → 嵌套轮廓与几何筛选 → 八角点 → 姿态双解 → 零参考换算 → 状态及三类输出。
+- 两个姿态候选都保留。最低投影误差不保证正确，自动检查通过也不代表真实识别通过。
+- 实测侧转图片中的候选随转动方向变化，但使用假设相机参数，手持摆放也未精确测量，不能认定准确 ±30°。
+- 固定阈值仍为 127。平板诊断中阈值 180 有改善，但没有据此修改默认参数。
+- 使用 --simulate-camera 会采用假设参数；只用于明确标记的临时实验，不能作为真实标定或验收结果。
 
-### 4. 管理依赖
+## 交接与 Git
 
-```bash
-uv add <package>           # 添加运行依赖
-uv add --dev <package>     # 添加开发依赖
-uv remove <package>        # 移除依赖
-uv lock --upgrade          # 升级锁文件中的依赖
-```
+源码、测试和 docs 应一起提交。captures/、calibration-frames/、debug-output/、.venv/ 和缓存目录被忽略，照片不会随源码 push。
 
-> 修改依赖后,请将 `pyproject.toml` 和 `uv.lock` 一并提交。
-
-### 5. 常用命令
-
-| 命令 | 说明 |
-| --- | --- |
-| `uv sync` | 同步环境与依赖 |
-| `uv run <cmd>` | 在项目环境中运行命令 |
-| `uv add <pkg>` | 添加依赖 |
-| `uv python install 3.x` | 安装指定 Python 版本 |
-| `uv tree` | 查看依赖树 |
-
-### 6. 推荐开发流程
-
-1. 拉取最新代码:`git pull`
-2. 同步环境:`uv sync`
-3. 创建分支并开发
-4. 运行测试:`uv run pytest`
-5. 如有依赖变更,提交 `pyproject.toml` 与 `uv.lock`
-6. 提交 PR
-
-### 常见问题
-
-- **依赖不一致**:重新执行 `uv sync`。
-- **环境损坏**:删除 `.venv` 后重新执行 `uv sync`。
-- **下载慢**:可配置镜像,如 `UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple`。
-
+现场结果需单独交接原图、同名 JSON、配置文件及实验记录。提交前检查 git status，避免加入临时图像或个人采集数据。

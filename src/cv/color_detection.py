@@ -37,7 +37,6 @@ def detect_colored_square_panels(
     Args:
         image: Three-channel BGR image, as returned by :func:`cv2.imread`.
         min_area: Smallest contour area, in pixels, considered a panel.
-        max_panels: Maximum number of panels to return.
 
     """
     lab_image = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)

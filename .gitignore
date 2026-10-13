@@ -1,4 +1,7 @@
 .vscode/
 .venv/
 
-src/cv/__pycache__/
+__pycache__/
+captures/
+calibration-frames/
+debug-output/

@@ -1,7 +1,7 @@
 [project]
 name = "cv"
 version = "0.1.0"
-description = "Add your description here"
+description = "RoboMaster camera preview, color detection and angle-panel prototype"
 readme = "README.md"
 authors = [
     { name = "Feng Xiaoyu", email = "feng.xiaoyu.fxy@outlook.com" }
