@@ -119,6 +119,22 @@ class AngleDetector:
         self.frame_size = None
 
     def detect_angles(self, frame: np.ndarray) -> list[AnglePanel]:
+        """Validate, find the pattern, assign positions, then estimate each pose."""
+        size = self._validate_frame(frame)
+        polygons, groups = self._find_candidates(frame)
+        results, matches = self._assign_positions(polygons, groups, size)
+        if not any(matches):
+            return results
+
+        camera_matrix, zero_rotation = self._camera_parameters(size)
+        for result, indices in zip(results, matches):
+            if len(indices) > 1:
+                result.status = "slot_conflict"
+            elif indices:
+                self._estimate_panel(result, polygons, groups[indices[0]], camera_matrix, zero_rotation)
+        return results
+
+    def _validate_frame(self, frame: np.ndarray) -> tuple[int, int]:
         if (frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3
                 or frame.shape[0] == 0 or frame.shape[1] == 0):
             raise ValueError("Expected uint8 BGR image with shape (height, width, 3)")
@@ -127,89 +143,114 @@ class AngleDetector:
         if self.frame_size is not None and self.frame_size != size:
             raise ValueError("Frame size changed; recreate detector and verify calibration")
         self.frame_size = size
-        cfg = self.config
-        if cfg.camera_matrix is not None and tuple(cfg.image_size) != size:
-            raise ValueError(f"Calibration image size {cfg.image_size} does not match frame {size}")
+        if self.config.camera_matrix is not None and tuple(self.config.image_size) != size:
+            raise ValueError(f"Calibration image size {self.config.image_size} does not match frame {size}")
+        return size
+
+    def _find_candidates(
+        self, frame: np.ndarray,
+    ) -> tuple[tuple[np.ndarray, ...], list[tuple[int, int, int, int]]]:
+        config = self.config
         gray = geometry.to_grayscale(frame)
-        contours, hierarchy = geometry.find_contours(geometry.to_binary(gray, cfg.threshold))
-        polygons = geometry.approximate_contours(contours, cfg.epsilon_ratio)
-        groups = geometry.filter_panel_geometry(polygons, geometry.find_panel_candidates(
-            polygons, hierarchy, cfg.min_area, cfg.min_outer_area,
-        ))
+        binary = geometry.to_binary(gray, config.threshold)
+        contours, hierarchy = geometry.find_contours(binary)
+        polygons = geometry.approximate_contours(contours, config.epsilon_ratio)
+        nested = geometry.find_panel_candidates(
+            polygons, hierarchy, config.min_area, config.min_outer_area,
+        )
+        return polygons, geometry.filter_panel_geometry(polygons, nested)
+
+    def _assign_positions(
+        self, polygons: tuple[np.ndarray, ...], groups: list[tuple[int, int, int, int]],
+        size: tuple[int, int],
+    ) -> tuple[list[AnglePanel], list[list[int]]]:
+        """Return one or four results and the candidate indices assigned to each."""
         if self.single_panel:
             results = [AnglePanel(1)]
             if len(groups) > 1:
                 results[0].status = "multiple_candidates"
-                return results
-            matches = [[0]] if groups else [[]]
-        else:
-            locations = [polygons[g[0]][:, 0, :].mean(axis=0) / [width, height] for g in groups]
-            results = [AnglePanel(i + 1) for i in range(4)]
+                return results, [[]]
+            return results, [[0]] if groups else [[]]
+
+        locations = [polygons[group[0]][:, 0, :].mean(axis=0) / size for group in groups]
+        results = [AnglePanel(i + 1) for i in range(4)]
+        matches: list[list[int]] = [[] for _ in results]
+        if self.centers is None:
+            if len(groups) == 4:
+                centers = np.asarray(locations)
+                if np.all(np.diff(centers[:, 0]) > 0):
+                    self.centers = centers
             if self.centers is None:
-                if len(groups) != 4:
-                    for result in results:
-                        result.status = "waiting_for_four_slots"
-                    return results
-                self.centers = np.asarray(locations)
-                if np.any(np.diff(self.centers[:, 0]) <= 0):
-                    self.centers = None
-                    for result in results:
-                        result.status = "waiting_for_four_slots"
-                    return results
-            separations = np.linalg.norm(self.centers[:, None] - self.centers[None, :], axis=2)
-            np.fill_diagonal(separations, np.inf)
-            gates = separations.min(axis=1) * 0.45
-            matches: list[list[int]] = [[] for _ in range(4)]
-            for index, location in enumerate(locations):
-                distances = np.linalg.norm(self.centers - location, axis=1)
-                slot = int(np.argmin(distances))
-                if distances[slot] <= gates[slot]:
-                    matches[slot].append(index)
-        k = cfg.camera_matrix
-        zero = cfg.zero_rotation
-        if cfg.simulated_fov is not None:
-            k = geometry.make_simulated_camera_matrix(width, height, cfg.simulated_fov)
-            zero = np.eye(3) if zero is None else zero
-        for result, indices in zip(results, matches):
-            if len(indices) > 1:
-                result.status = "slot_conflict"
-                continue
-            if not indices:
-                continue
-            group = groups[indices[0]]
-            result.bounding_box = cv2.boundingRect(polygons[group[0]])
-            object_points, image_points = geometry.get_panel_correspondences(polygons, group)
-            result.image_points = image_points.tolist()
-            if k is None:
-                result.status = "uncalibrated"
-                continue
-            poses = geometry.estimate_panel_poses(object_points, image_points, k, cfg.distortion)
-            for rotation, translation, error in poses:
-                reference = None if zero is None else geometry.angle_relative_to_zero(rotation, zero)
-                result.alternatives.append(PoseOption(
-                    float(np.rad2deg(np.arctan2(rotation[2, 0], rotation[0, 0]))),
-                    reference, error, float(translation[2, 0]), rotation.tolist(),
-                ))
-            if not poses:
-                result.status = "pose_failed"
-            elif poses[0][2] > cfg.max_rms:
-                result.status = "poor_fit"
-            elif len(poses) < 2 or poses[1][2] - poses[0][2] < cfg.min_error_gap:
-                result.status = "ambiguous"
-            elif zero is None:
-                result.status = "no_zero_reference"
-            elif cfg.rule_sign is None:
-                result.status = "sign_unconfirmed"
+                for result in results:
+                    result.status = "waiting_for_four_slots"
+                return results, matches
+
+        separations = np.linalg.norm(self.centers[:, None] - self.centers[None, :], axis=2)
+        np.fill_diagonal(separations, np.inf)
+        gates = separations.min(axis=1) * 0.45
+        for index, location in enumerate(locations):
+            distances = np.linalg.norm(self.centers - location, axis=1)
+            slot = int(np.argmin(distances))
+            if distances[slot] <= gates[slot]:
+                matches[slot].append(index)
+        return results, matches
+
+    def _camera_parameters(
+        self, size: tuple[int, int],
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        camera_matrix = self.config.camera_matrix
+        zero_rotation = self.config.zero_rotation
+        if self.config.simulated_fov is not None:
+            camera_matrix = geometry.make_simulated_camera_matrix(*size, self.config.simulated_fov)
+            zero_rotation = np.eye(3) if zero_rotation is None else zero_rotation
+        return camera_matrix, zero_rotation
+
+    def _estimate_panel(
+        self, result: AnglePanel, polygons: tuple[np.ndarray, ...],
+        group: tuple[int, int, int, int], camera_matrix: np.ndarray | None,
+        zero_rotation: np.ndarray | None,
+    ) -> None:
+        result.bounding_box = cv2.boundingRect(polygons[group[0]])
+        object_points, image_points = geometry.get_panel_correspondences(polygons, group)
+        result.image_points = image_points.tolist()
+        if camera_matrix is None:
+            result.status = "uncalibrated"
+            return
+
+        poses = geometry.estimate_panel_poses(
+            object_points, image_points, camera_matrix, self.config.distortion,
+        )
+        for rotation, translation, error in poses:
+            reference = None if zero_rotation is None else geometry.angle_relative_to_zero(rotation, zero_rotation)
+            result.alternatives.append(PoseOption(
+                float(np.rad2deg(np.arctan2(rotation[2, 0], rotation[0, 0]))),
+                reference, error, float(translation[2, 0]), rotation.tolist(),
+            ))
+        self._classify_result(result, zero_rotation)
+
+    def _classify_result(self, result: AnglePanel, zero_rotation: np.ndarray | None) -> None:
+        """Publish an angle only after fitting, ambiguity and reference checks."""
+        config = self.config
+        alternatives = result.alternatives
+        if not alternatives:
+            result.status = "pose_failed"
+        elif alternatives[0].rms_px > config.max_rms:
+            result.status = "poor_fit"
+        elif len(alternatives) < 2 or alternatives[1].rms_px - alternatives[0].rms_px < config.min_error_gap:
+            result.status = "ambiguous"
+        elif zero_rotation is None:
+            result.status = "no_zero_reference"
+        elif config.rule_sign is None:
+            result.status = "sign_unconfirmed"
+        else:
+            angle = alternatives[0].reference_angle_deg * config.rule_sign
+            closest = min((-30, 0, 30), key=lambda value: abs(angle - value))
+            if abs(angle - closest) > config.class_tolerance:
+                result.status = "outside_classes"
             else:
-                angle = result.alternatives[0].reference_angle_deg * cfg.rule_sign
-                closest = min((-30, 0, 30), key=lambda value: abs(angle - value))
-                if abs(angle - closest) > cfg.class_tolerance:
-                    result.status = "outside_classes"
-                else:
-                    result.status = "simulated" if cfg.simulated_fov is not None else "ok"
-                    result.angle_deg = angle
-                    result.angle_class = closest
-        return results
+                result.status = "simulated" if config.simulated_fov is not None else "ok"
+                result.angle_deg = angle
+                result.angle_class = closest
 
 
 def annotate_angles(frame: np.ndarray, results: list[AnglePanel]) -> np.ndarray:
