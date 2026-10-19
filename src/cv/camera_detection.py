@@ -2,10 +2,12 @@
 import time
 
 import cv2
+from cv2.typing import MatLike
 import numpy as np
 from numpy.typing import NDArray
 
-from .color_detection import detect_colored_square_panels
+from cv.color_detection import detect_colored_square_panels
+from cv.angle_detection import detect_angle_and_distance
 
 _DISPLAY_COLORS: dict[str, tuple[int, int, int]] = {
     "red": (0, 0, 255),
@@ -17,8 +19,7 @@ _FPS_SMOOTHING = 0.1
 
 def main() -> None:
     """Run detection on a camera feed until the user presses q or Escape."""
-    camera_index = 0
-    min_area = 1400.0
+    camera_index = 1
     camera = cv2.VideoCapture(camera_index)
     if not camera.isOpened():
         camera.release()
@@ -32,14 +33,13 @@ def main() -> None:
             success, frame = camera.read()
             if not success:
                 raise RuntimeError(f"Unable to read a frame from camera {camera_index}")
-
-            color_annotated_frame = color_detection(
-                np.asarray(frame, dtype=np.uint8), min_color_area=min_area
-            )
+            angle = frame.copy()
+            
+            angle_detection(frame, angle)
 
             fps = get_fps(frame_start, fps)
             cv2.putText(
-                    color_annotated_frame,
+                    angle,
                     f"FPS: {fps:.1f}",
                     (10, 30),
                     cv2.FONT_HERSHEY_SIMPLEX,
@@ -48,7 +48,7 @@ def main() -> None:
                     thickness=2,
                     lineType=cv2.LINE_AA,
                 )
-            cv2.imshow(window_name, color_annotated_frame)
+            cv2.imshow(window_name, angle)
 
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
@@ -89,10 +89,28 @@ def color_detection(image: NDArray[np.uint8], min_color_area: float) -> NDArray[
         )
     return annotated
 
-def angle_detection(image: NDArray[np.uint8]):
+def angle_detection(
+    image: MatLike, annotated: MatLike
+) -> dict[str, object]:
     """Detect angles in the image and annotate them."""
-    # TODO: Implement angle detection and annotation.
-    pass
+    result = detect_angle_and_distance(image)
+    image_points = result["image_points"]
+    if not result["detected"] or not isinstance(image_points, np.ndarray):
+        cv2.putText(
+            annotated,
+            "Pattern not detected",
+            (10, 60),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (0, 0, 255),
+            thickness=2,
+            lineType=cv2.LINE_AA,
+        )
+        return result
+
+    corners = np.round(image_points).astype(np.int32).reshape(-1, 1, 2)
+    cv2.polylines(annotated, [corners], isClosed=True, color=(0, 0, 255), thickness=1)
+    return result
 
 
 
