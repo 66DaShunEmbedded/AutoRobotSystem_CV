@@ -18,7 +18,6 @@ _FPS_SMOOTHING = 0.1
 
 
 def main() -> None:
-    """Run detection on a camera feed until the user presses q or Escape."""
     camera_index = 1
     camera = cv2.VideoCapture(camera_index)
     if not camera.isOpened():
@@ -27,49 +26,42 @@ def main() -> None:
 
     window_name = "CV system"
     fps = 0.0
-    try:
-        while True:
-            frame_start = time.perf_counter()
-            success, frame = camera.read()
-            if not success:
-                raise RuntimeError(f"Unable to read a frame from camera {camera_index}")
-            angle = frame.copy()
-            
-            angle_detection(frame, angle)
+    total_frames = 0
+    total_elapsed = 0.0
+    
+    while True:
+        frame_start = time.perf_counter()
+        success, frame = camera.read()
+        if not success:
+            raise RuntimeError(f"Unable to read a frame from camera {camera_index}")
+        angle = frame.copy()
+        
+        angle_detection(frame, angle)
 
-            fps = get_fps(frame_start, fps)
-            cv2.putText(
-                    angle,
-                    f"FPS: {fps:.1f}",
-                    (10, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.8,
-                    (0, 255, 255),
-                    thickness=2,
-                    lineType=cv2.LINE_AA,
-                )
-            cv2.imshow(window_name, angle)
+        total_frames += 1
+        total_elapsed += time.perf_counter() - frame_start
+        fps = total_frames / max(total_elapsed, 1e-5)
+        cv2.putText(
+                angle,
+                f"FPS: {fps:.1f}",
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                (0, 255, 255),
+                thickness=2,
+                lineType=cv2.LINE_AA,
+            )
+        cv2.imshow(window_name, angle)
 
-            key = cv2.waitKey(1) & 0xFF
-            if key in (ord("q"), 27):
-                break
-    finally:
-        camera.release()
-        cv2.destroyAllWindows()
+        key = cv2.waitKey(1) & 0xFF
+        if key in (ord("q"), 27):
+            break
+    
+    camera.release()
+    cv2.destroyAllWindows()
 
-def get_fps(frame_start: float, fps: float) -> float:
-    """Calculate the smoothed frames per second (FPS) and do FPS smoothing."""
-    elapsed = time.perf_counter() - frame_start
-    instant_fps = 1.0 / max(elapsed, 1e-9)
-    if fps == 0.0:
-        fps = instant_fps
-    else:
-        fps += _FPS_SMOOTHING * (instant_fps - fps)
-
-    return fps
 
 def color_detection(image: NDArray[np.uint8], min_color_area: float) -> NDArray[np.uint8]:
-    """Detect colored square panels in the image and annotate them."""
     annotated = image.copy()
     for panel in detect_colored_square_panels(annotated, min_area=min_color_area):
         x, y, width, height = panel.bounding_box
@@ -91,27 +83,40 @@ def color_detection(image: NDArray[np.uint8], min_color_area: float) -> NDArray[
 
 def angle_detection(
     image: MatLike, annotated: MatLike
-) -> dict[str, object]:
-    """Detect angles in the image and annotate them."""
-    result = detect_angle_and_distance(image)
-    image_points = result["image_points"]
-    if not result["detected"] or not isinstance(image_points, np.ndarray):
+):
+    results = detect_angle_and_distance(image)
+    for index, result in enumerate(results):
+        image_points = result["image_points"]
+        if not result["detected"] or not isinstance(image_points, np.ndarray):
+            cv2.putText(
+                annotated,
+                "Pattern not detected",
+                (10, 60),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (0, 0, 255),
+                thickness=2,
+                lineType=cv2.LINE_AA,
+            )
+            return result
+
+        corners = np.round(image_points).astype(np.int32).reshape(-1, 1, 2)
+        cv2.polylines(annotated, [corners], isClosed=True, color=(0, 0, 255), thickness=1)
+        msg = ""
+        if abs(abs(result["yaw"]) - 30) < 10:
+            msg = "target"
+        else:
+            msg = "empty"
         cv2.putText(
             annotated,
-            "Pattern not detected",
-            (10, 60),
+            f"No. {index + 1}: {msg}, {result['yaw']:.1f}",
+            (10, 60 + index * 30),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
             (0, 0, 255),
             thickness=2,
             lineType=cv2.LINE_AA,
         )
-        return result
-
-    corners = np.round(image_points).astype(np.int32).reshape(-1, 1, 2)
-    cv2.polylines(annotated, [corners], isClosed=True, color=(0, 0, 255), thickness=1)
-    return result
-
 
 
 if __name__ == "__main__":
