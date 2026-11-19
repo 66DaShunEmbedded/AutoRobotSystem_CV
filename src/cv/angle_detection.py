@@ -1,24 +1,18 @@
-from typing import Generator
-
 import cv2
 import numpy as np
-import time
-
-_YAW_FILTER_ALPHA = 0.7
-_filtered_yaw = [0.0, 0.0, 0.0, 0.0]
 
 
-def _find_marker_points(frame: np.ndarray) -> Generator:
-    """Locate the outer quadrilateral of the marker's nested rectangular borders."""
+def _find_marker_points(frame: np.ndarray):
     if frame is None:
         return None
 
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    gray = cv2.resize(gray, None, fx=1.41, fy=1.41, interpolation=cv2.INTER_CUBIC)
+    gray = cv2.resize(gray, None, fx=1.41, fy=1.41, interpolation=cv2.INTER_LINEAR)
 
-    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    blurred = cv2.GaussianBlur(gray, (7, 7), 0)
     binary = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 15, -12)
 
+    # edges = cv2.Canny(binary, 50, 150)
     result = detect_target_8_vertices(binary)
 
     return result
@@ -112,12 +106,7 @@ def get_accurate_corners(cnt, _):
         idx_start, idx_end = idxs[i], idxs[(i + 1) % 4]
         edge_pts = pts[idx_start:idx_end] if idx_end > idx_start else np.vstack((pts[idx_start:], pts[:idx_end]))
 
-        m = len(edge_pts)
-        if m >= 5:
-            trim = max(1, int(0.2 * m))
-            edge_pts = edge_pts[trim : m - trim]
-
-        line = cv2.fitLine(edge_pts.astype(np.float32), cv2.DIST_L2, 0, 0.01, 0.01)
+        line = cv2.fitLine(edge_pts.astype(np.float32), cv2.DIST_LABEL_PIXEL, 0, 0.01, 0.01)
         lines.append(line)
 
     corners = [get_line_intersection(lines[i], lines[(i + 1) % 4]) for i in range(4)]
@@ -231,8 +220,8 @@ def get_valid_quad_children(parent_idx, contours, hierarchy, min_area, max_area)
     
     return valid
 
-rvecs = None
-tvecs = None
+rvecs = [None] * 4
+tvecs = [None] * 4
 
 def detect_angle_and_distance(frame_or_points: np.ndarray):
     global _filtered_yaw, rvecs, tvecs
@@ -245,9 +234,9 @@ def detect_angle_and_distance(frame_or_points: np.ndarray):
         return results
 
     camera_matrix = np.array(
-         [[1.61668599e+03, 0.00000000e+00, 2.86855208e+02],
-          [0.00000000e+00, 1.61068059e+03, 8.69824119e+01],
-          [0.00000000e+00, 0.00000000e+00, 1.00000000e+00]],
+         [[1616.68599, 0.0, 286.855208],
+          [0.0, 1610.68059, 86.9824119],
+          [0.0, 0.0, 1.0]],
         dtype=np.float32,
     )
     dist_coeffs = np.zeros((4, 1), dtype=np.float32)
@@ -266,17 +255,20 @@ def detect_angle_and_distance(frame_or_points: np.ndarray):
         dtype=np.float32,
     )
     image_points = sorted(image_points, key=lambda x: x[0][0])
-    for image_point in image_points:
+    for index, image_point in enumerate(image_points):
         useExtrinsicGuess = True
-        if rvecs is None or tvecs is None:
+        if rvecs[index] is None or tvecs[index] is None:
             useExtrinsicGuess = False
-        success, rvecs, tvecs = cv2.solvePnP(
-            object_points, image_point, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_SQPNP, useExtrinsicGuess=useExtrinsicGuess, rvec=rvecs, tvec=tvecs
+        success, rvec, tvec = cv2.solvePnP(
+            object_points, image_point, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_ITERATIVE, useExtrinsicGuess=useExtrinsicGuess, rvec=rvecs[index], tvec=tvecs[index]
         )
         if not success:
             return results
 
-        rotation_matrix, _ = cv2.Rodrigues(rvecs)
+        rvecs[index] = rvec
+        tvecs[index] = tvec
+
+        rotation_matrix, _ = cv2.Rodrigues(rvec)
         yaw_radians = np.arctan2(rotation_matrix[0, 2], rotation_matrix[2, 2])
         yaw = float(np.degrees(yaw_radians))
         
