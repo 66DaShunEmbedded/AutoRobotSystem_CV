@@ -1,4 +1,7 @@
 .vscode/
 .venv/
+build/
+dist/
+*.spec
 
 src/cv/__pycache__/

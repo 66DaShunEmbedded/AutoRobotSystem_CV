@@ -42,7 +42,7 @@ uv sync
 无需手动激活虚拟环境:
 
 ```bash
-uv run python main.py      # 运行脚本
+uv run python -m cv        # 运行摄像头检测程序
 uv run pytest              # 运行测试
 ```
 
@@ -56,7 +56,17 @@ uv run pytest              # 运行测试
 source .venv/bin/activate  # Linux / macOS
 ```
 
-### 4. 管理依赖
+### 4. 构建 Windows 可执行文件
+
+在 Windows 上运行以下命令，PyInstaller 会自动安装构建依赖并生成单文件程序:
+
+```powershell
+.\build.ps1
+```
+
+生成的程序位于 `dist\AutoRobotSystem.exe`。运行程序需要连接摄像头；检测稳定后还会向 `COM3` 串口发送数据。
+
+### 5. 管理依赖
 
 ```bash
 uv add <package>           # 添加运行依赖
@@ -67,7 +77,7 @@ uv lock --upgrade          # 升级锁文件中的依赖
 
 > 修改依赖后,请将 `pyproject.toml` 和 `uv.lock` 一并提交。
 
-### 5. 常用命令
+### 6. 常用命令
 
 | 命令 | 说明 |
 | --- | --- |
@@ -77,7 +87,7 @@ uv lock --upgrade          # 升级锁文件中的依赖
 | `uv python install 3.x` | 安装指定 Python 版本 |
 | `uv tree` | 查看依赖树 |
 
-### 6. 推荐开发流程
+### 7. 推荐开发流程
 
 1. 拉取最新代码:`git pull`
 2. 同步环境:`uv sync`
