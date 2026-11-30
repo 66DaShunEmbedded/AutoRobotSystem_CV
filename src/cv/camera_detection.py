@@ -1,6 +1,5 @@
-"""Live camera display for colored square-panel detection."""
 import time
-
+import cv.sendData
 import cv2
 from cv2.typing import MatLike
 import numpy as np
@@ -28,6 +27,10 @@ def main() -> None:
     fps = 0.0
     total_frames = 0
     total_elapsed = 0.0
+    pos = []
+    previous_pos = None
+    pos_unchanged_since = time.perf_counter()
+    suc = False
     
     while True:
         frame_start = time.perf_counter()
@@ -35,12 +38,31 @@ def main() -> None:
         if not success:
             raise RuntimeError(f"Unable to read a frame from camera {camera_index}")
         angle = frame.copy()
+
+        tmp = angle_detection(frame, angle)
         
-        angle_detection(frame, angle)
+        if len(tmp) == 2:
+            pos = tmp
+
+        current_time = time.perf_counter()
+        pos_state = repr(pos)
+        if pos_state != previous_pos:
+            previous_pos = pos_state
+            pos_unchanged_since = current_time
+        elif len(pos) == 2 and current_time - pos_unchanged_since >= 10.0:
+            suc = True
+
+        if suc and len(pos) == 2:
+            cv.sendData.send_serial_data(*pos)
+
+        key = cv2.waitKey(1) & 0xFF
+        if key in (ord("q"), 27):
+            break
 
         total_frames += 1
         total_elapsed += time.perf_counter() - frame_start
         fps = total_frames / max(total_elapsed, 1e-5)
+
         cv2.putText(
                 angle,
                 f"FPS: {fps:.1f}",
@@ -53,12 +75,6 @@ def main() -> None:
             )
         cv2.imshow(window_name, angle)
 
-        key = cv2.waitKey(1) & 0xFF
-        if key in (ord("q"), 27):
-            break
-    
-    camera.release()
-    cv2.destroyAllWindows()
 
 
 def color_detection(image: NDArray[np.uint8], min_color_area: float) -> NDArray[np.uint8]:
@@ -85,6 +101,7 @@ def angle_detection(
     image: MatLike, annotated: MatLike
 ):
     results = detect_angle_and_distance(image)
+    pos = []
     for index, result in enumerate(results):
         image_points = result["image_points"]
         if not result["detected"] or not isinstance(image_points, np.ndarray):
@@ -103,13 +120,20 @@ def angle_detection(
         corners = np.round(image_points).astype(np.int32).reshape(-1, 1, 2)
         cv2.polylines(annotated, [corners], isClosed=True, color=(0, 0, 255), thickness=1)
         msg = ""
-        if abs(abs(result["yaw"]) - 30) < 10:
+        msg2 = ""
+        if abs(result["yaw"]) > 20:
             msg = "target"
+            pos.append(index + 1)
+            if (result["yaw"] > 0):
+                msg2 = "-30°"
+            else:
+                msg2 = "+30°"
         else:
             msg = "empty"
+        
         cv2.putText(
             annotated,
-            f"No. {index + 1}: {msg}, {result['yaw']:.1f}",
+            f"No. {index + 1}: {msg}, {msg2}",
             (10, 60 + index * 30),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
@@ -117,7 +141,7 @@ def angle_detection(
             thickness=2,
             lineType=cv2.LINE_AA,
         )
-
+    return pos
 
 if __name__ == "__main__":
     main()

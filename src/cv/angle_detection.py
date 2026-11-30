@@ -9,10 +9,24 @@ def _find_marker_points(frame: np.ndarray):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     gray = cv2.resize(gray, None, fx=1.41, fy=1.41, interpolation=cv2.INTER_LINEAR)
 
-    blurred = cv2.GaussianBlur(gray, (7, 7), 0)
-    binary = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 15, -12)
+    gamma = 6
+    table = np.array(
+        [((i / 255.0) ** gamma) * 255 for i in np.arange(0, 256)]
+    ).astype("uint8")
+    darkened = cv2.LUT(gray, table)
 
-    # edges = cv2.Canny(binary, 50, 150)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    result = clahe.apply(darkened)
+
+    blurred = cv2.GaussianBlur(result, (3, 3), 0)
+    binary = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 13, -7)
+    # binary = cv2.threshold(blurred, 150, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+
+    # cv2.imshow("test1", binary)
+    # cv2.waitKey(1)
+    # cv2.imshow("test2", darkened)
+    # cv2.waitKey(1)
+
     result = detect_target_8_vertices(binary)
 
     return result
@@ -102,64 +116,62 @@ def get_accurate_corners(cnt, _):
     idxs = np.sort(np.argmin(distances, axis=0))
 
     lines = []
-    for i in range(4):
-        idx_start, idx_end = idxs[i], idxs[(i + 1) % 4]
+    for i in range(min(len(idxs), 4)):
+        idx_start, idx_end = idxs[i], idxs[(i + 1) % min(len(idxs), 4)]
         edge_pts = pts[idx_start:idx_end] if idx_end > idx_start else np.vstack((pts[idx_start:], pts[:idx_end]))
 
         line = cv2.fitLine(edge_pts.astype(np.float32), cv2.DIST_LABEL_PIXEL, 0, 0.01, 0.01)
         lines.append(line)
 
-    corners = [get_line_intersection(lines[i], lines[(i + 1) % 4]) for i in range(4)]
+    corners = [get_line_intersection(lines[i], lines[(i + 1) % min(len(lines), 4)]) for i in range(min(len(lines), 4))]
     if any(pt is None for pt in corners):
         return sort_quad_clockwise(rough_quad.astype(np.float32))
     return sort_quad_clockwise(np.array(corners))
 
-    pts_out = sort_quad_clockwise(approx.reshape(4, 2))
-    index_tl = np.argmin(np.sum((cnt0 - pts_out[0]) ** 2, axis=1))
-    cnt0 = np.roll(cnt0, -index_tl, axis=0)
-    index_tr = np.argmin(np.sum((cnt0 - pts_out[1]) ** 2, axis=1))
-    index_br = np.argmin(np.sum((cnt0 - pts_out[2]) ** 2, axis=1))
-    index_bl = np.argmin(np.sum((cnt0 - pts_out[3]) ** 2, axis=1))
+    # pts_out = sort_quad_clockwise(approx.reshape(4, 2))
+    # index_tl = np.argmin(np.sum((cnt0 - pts_out[0]) ** 2, axis=1))
+    # cnt0 = np.roll(cnt0, -index_tl, axis=0)
+    # index_tr = np.argmin(np.sum((cnt0 - pts_out[1]) ** 2, axis=1))
+    # index_br = np.argmin(np.sum((cnt0 - pts_out[2]) ** 2, axis=1))
+    # index_bl = np.argmin(np.sum((cnt0 - pts_out[3]) ** 2, axis=1))
 
-    raw_edges = [
-        cnt0[index_bl:],        
-        cnt0[0:index_tr + 1],       
-        cnt0[index_tr:index_br + 1],  
-        cnt0[index_br:index_bl + 1],  
-    ]
+    # raw_edges = [
+    #     cnt0[index_bl:],        
+    #     cnt0[0:index_tr + 1],       
+    #     cnt0[index_tr:index_br + 1],  
+    #     cnt0[index_br:index_bl + 1],  
+    # ]
 
-    lines = []
-    for edge in raw_edges:
-        m = len(edge)
-        if m == 0:
-            continue
-        if m >= 6:
-            trim = 1 if m < 12 else max(1, int(m * 0.15))
-            clean_edge = edge[trim : m - trim]
-        else:
-            clean_edge = edge
+    # lines = []
+    # for edge in raw_edges:
+    #     m = len(edge)
+    #     if m == 0:
+    #         continue
+    #     if m >= 6:
+    #         trim = 1 if m < 12 else max(1, int(m * 0.15))
+    #         clean_edge = edge[trim : m - trim]
+    #     else:
+    #         clean_edge = edge
 
-        line = cv2.fitLine(clean_edge.astype(np.float32), cv2.DIST_L2, 0, 0.01, 0.01)
-        lines.append(line.flatten())
+    #     line = cv2.fitLine(clean_edge.astype(np.float32), cv2.DIST_L2, 0, 0.01, 0.01)
+    #     lines.append(line.flatten())
 
-    intersections = []
-    for i in range(4):
-        line1 = lines[i]
-        line2 = lines[(i + 1) % 4]
-        vx1, vy1, x01, y01 = line1
-        vx2, vy2, x02, y02 = line2
-        A = np.array([[vx1, -vx2], [vy1, -vy2]])
-        b = np.array([x02 - x01, y02 - y01])
-        t = np.linalg.lstsq(A, b, rcond=None)[0][0]
-        intersection = np.array([x01 + t * vx1, y01 + t * vy1])
-        intersections.append(intersection)
-    pts_out = sort_quad_clockwise(np.array(intersections))
+    # intersections = []
+    # for i in range(4):
+    #     line1 = lines[i]
+    #     line2 = lines[(i + 1) % 4]
+    #     vx1, vy1, x01, y01 = line1
+    #     vx2, vy2, x02, y02 = line2
+    #     A = np.array([[vx1, -vx2], [vy1, -vy2]])
+    #     b = np.array([x02 - x01, y02 - y01])
+    #     t = np.linalg.lstsq(A, b, rcond=None)[0][0]
+    #     intersection = np.array([x01 + t * vx1, y01 + t * vy1])
+    #     intersections.append(intersection)
+    # pts_out = sort_quad_clockwise(np.array(intersections))
 
-    return pts_out
+    # return pts_out
 
 def detect_target_8_vertices(edges):
-    cv2.imshow("edges", edges)
-    cv2.waitKey(1)
     contours, hierarchy = cv2.findContours(edges, cv2.RETR_TREE, cv2.CHAIN_APPROX_NONE)
     if hierarchy is None:
         return None
@@ -256,11 +268,13 @@ def detect_angle_and_distance(frame_or_points: np.ndarray):
     )
     image_points = sorted(image_points, key=lambda x: x[0][0])
     for index, image_point in enumerate(image_points):
+        if index > 3:
+            break
         useExtrinsicGuess = True
         if rvecs[index] is None or tvecs[index] is None:
             useExtrinsicGuess = False
         success, rvec, tvec = cv2.solvePnP(
-            object_points, image_point, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_ITERATIVE, useExtrinsicGuess=useExtrinsicGuess, rvec=rvecs[index], tvec=tvecs[index]
+            object_points, image_point, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_SQPNP
         )
         if not success:
             return results
